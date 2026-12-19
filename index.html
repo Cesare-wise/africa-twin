@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c8102e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Africa Twin">
+<title>Africa Twin</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<div id="login" class="login nascosto" style="background:linear-gradient(rgba(0,0,0,.25),rgba(0,0,0,.75)),url(sfondo.jpg) center/cover">
+  <img src="logo-honda.png" alt="Honda" style="height:70px">
+  <img src="logo-africatwin.png" alt="Africa Twin" style="height:60px;max-width:85%">
+  <p>Benvenuto! Per iniziare carica il file<br><b>AfricaTwin_dati_iniziali.json</b><br>(oppure una tua copia di sicurezza).</p>
+  <button class="btn primario" id="btnImportaIniziali" style="background:#fff;color:#c8102e">📂 Carica dati iniziali</button>
+  <button class="btn" id="btnVuota" style="background:transparent;color:#fff;border:1px solid #fff">Parti da zero</button>
+  <p style="font-size:13px;opacity:.75">Tutti i dati restano solo in questo telefono.</p>
+</div>
+
+<div id="app" class="nascosto">
+  <header><span id="titolo">Africa Twin</span><button class="icona" id="btnMenu" aria-label="Impostazioni">⚙️</button></header>
+  <main id="vista"></main>
+  <nav>
+    <button data-tab="home" class="attivo"><span>🏍️</span>Home</button>
+    <button data-tab="mete"><span>🏔️</span>Mete</button>
+    <button data-tab="man"><span>🔧</span>Manutenzione</button>
+  </nav>
+</div>
+
+<div id="foglio" class="foglio nascosto"><div class="foglio-box"><div class="foglio-testa"><b id="foglioTitolo"></b><button class="icona" id="foglioChiudi">✕</button></div><div id="foglioCorpo"></div></div></div>
+<div id="avviso" class="avviso"></div>
+<input type="file" id="fileInput" class="nascosto">
+<script src="app.js"></script>
+</body>
+</html>

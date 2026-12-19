@@ -1,0 +1,510 @@
+// App Africa Twin - versione "solo telefono": dati, foto e PDF restano nella memoria del telefono (IndexedDB)
+const $ = s => document.querySelector(s);
+let S = null;            // dati
+let tab = 'home';
+const filtroMete = { testo: '', stato: 'tutte', cat: 'Tutte' };
+let filtroMan = '';
+let aperta = null;
+const URLS = {};         // id file -> indirizzo locale
+
+// ---------- utilità ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const euro = n => n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+const kmF = n => n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('it-IT') + ' km';
+const dataF = d => d ? new Date(d + 'T12:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const oggi = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const giorniA = d => d ? Math.round((new Date(d + 'T12:00') - new Date(oggi() + 'T12:00')) / 864e5) : null;
+const fileUrl = id => URLS[id] || '';
+function avviso(t) { const a = $('#avviso'); a.textContent = t; a.classList.add('su'); clearTimeout(a._t); a._t = setTimeout(() => a.classList.remove('su'), 2500); }
+
+// ---------- archivio nel telefono ----------
+let IDB;
+function apriIDB() {
+  return new Promise((ok, ko) => {
+    const r = indexedDB.open('africatwin', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('file'); };
+    r.onsuccess = () => { IDB = r.result; ok(); }; r.onerror = () => ko(r.error);
+  });
+}
+function idb(store, modo, fn) {
+  return new Promise((ok, ko) => {
+    const tx = IDB.transaction(store, modo); const req = fn(tx.objectStore(store));
+    tx.oncomplete = () => ok(req && req.result); tx.onerror = () => ko(tx.error);
+  });
+}
+const salvaDb = () => idb('kv', 'readwrite', s => s.put(S, 'db'));
+async function caricaUrlFile() {
+  const chiavi = await idb('file', 'readonly', s => s.getAllKeys());
+  for (const k of chiavi) if (!URLS[k]) { const f = await idb('file', 'readonly', s => s.get(k)); URLS[k] = URL.createObjectURL(f.blob); }
+}
+function usati() {
+  const u = new Set(); if (S.moto.foto) u.add(S.moto.foto);
+  Object.values(S.documenti).forEach(d => d && d.file && u.add(d.file));
+  S.mete.forEach(m => m.foto.forEach(f => u.add(f)));
+  S.manutenzioni.forEach(m => (m.allegati || []).forEach(a => u.add(a.file)));
+  return u;
+}
+async function pulisciFile() {
+  const u = usati(); const chiavi = await idb('file', 'readonly', s => s.getAllKeys());
+  for (const k of chiavi) if (!u.has(k)) { await idb('file', 'readwrite', s => s.delete(k)); if (URLS[k]) { URL.revokeObjectURL(URLS[k]); delete URLS[k]; } }
+}
+const nuovoId = () => { S.prossimoId = (S.prossimoId || 1000) + 1; return S.prossimoId; };
+const txt = (v, n = 500) => String(v ?? '').slice(0, n).trim();
+const num = v => (v === '' || v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
+const dataOk = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
+function pulisciMan(b) {
+  return { titolo: txt(b.titolo, 150) || 'Manutenzione', data: dataOk(b.data), km: num(b.km), luogo: txt(b.luogo, 150), costo: num(b.costo), note: txt(b.note, 3000),
+    ricambi: (b.ricambi || []).map(r => ({ codice: txt(r.codice), descrizione: txt(r.descrizione), qta: num(r.qta), prezzo: num(r.prezzo), presso: txt(r.presso) })).filter(r => r.descrizione || r.codice),
+    allegati: (b.allegati || []).map(a => ({ file: a.file, nome: a.nome })) };
+}
+function aggiornaKm(km, giorno, nota) {
+  if (km && km > S.kmStorico.reduce((m, k) => Math.max(m, k.km), 0)) S.kmStorico.push({ data: giorno || oggi(), km, nota });
+}
+// stessa interfaccia della versione online, ma tutto avviene nel telefono
+async function chiama(metodo, url, b = {}) {
+  const u = new URL(url, 'http://x'), p = u.pathname; let mm, r = { ok: true };
+  if (p === '/api/moto') {
+    ['modello', 'colore', 'targa', 'telaio', 'compagnia', 'prossimaDescr'].forEach(c => { if (c in b) S.moto[c] = txt(b[c], 120); });
+    ['immatricolazione', 'acquisto', 'scadBollo', 'scadAssicurazione', 'scadRevisione', 'prossimaData'].forEach(c => { if (c in b) S.moto[c] = dataOk(b[c]); });
+    ['prezzo', 'cilindrata', 'prossimaKm'].forEach(c => { if (c in b) S.moto[c] = num(b[c]); });
+    if ('foto' in b) S.moto.foto = b.foto;
+  } else if (p === '/api/km' && metodo === 'POST') {
+    const km = num(b.km); if (!km || km < 0) throw new Error('Km non validi');
+    S.kmStorico.push({ data: dataOk(b.data) || oggi(), km, nota: txt(b.nota, 150) }); S.kmStorico.sort((a, c) => a.km - c.km);
+  } else if (p === '/api/km' && metodo === 'DELETE') {
+    const i = Number(u.searchParams.get('i')); if (S.kmStorico.length > 1) S.kmStorico.splice(i, 1);
+  } else if ((mm = p.match(/^\/api\/documento\/(\w+)$/))) {
+    S.documenti[mm[1]] = b.file ? { file: b.file, nome: b.nome, caricato: oggi() } : null;
+  } else if (p === '/api/mete') {
+    r = { id: nuovoId(), nome: txt(b.nome, 150), categoria: b.categoria, altezza: num(b.altezza), fatto: !!b.fatto, data: dataOk(b.data), note: txt(b.note, 2000), foto: [] };
+    S.mete.push(r);
+  } else if ((mm = p.match(/^\/api\/mete\/(\d+)$/))) {
+    const x = S.mete.find(z => z.id === Number(mm[1]));
+    if (metodo === 'DELETE') S.mete = S.mete.filter(z => z !== x);
+    else {
+      if ('nome' in b) x.nome = txt(b.nome, 150) || x.nome; if ('categoria' in b) x.categoria = b.categoria;
+      if ('altezza' in b) x.altezza = num(b.altezza); if ('fatto' in b) x.fatto = !!b.fatto;
+      if ('data' in b) x.data = dataOk(b.data); if ('note' in b) x.note = txt(b.note, 2000); if ('foto' in b) x.foto = b.foto;
+      r = x;
+    }
+  } else if (p === '/api/manutenzioni') {
+    r = { id: nuovoId(), ...pulisciMan(b) }; S.manutenzioni.push(r); aggiornaKm(r.km, r.data, r.titolo);
+  } else if ((mm = p.match(/^\/api\/manutenzioni\/(\d+)$/))) {
+    const i = S.manutenzioni.findIndex(z => z.id === Number(mm[1]));
+    if (metodo === 'DELETE') S.manutenzioni.splice(i, 1);
+    else { r = S.manutenzioni[i] = { id: S.manutenzioni[i].id, ...pulisciMan(b) }; aggiornaKm(r.km, r.data, r.titolo); }
+  }
+  await salvaDb(); await pulisciFile();
+  return r;
+}
+async function ricarica() { disegna(); }
+
+// scelta file e caricamento (le foto vengono ridotte per risparmiare spazio)
+function scegliFile(accept, multiplo = false) {
+  return new Promise(ok => {
+    const i = $('#fileInput'); i.value = ''; i.accept = accept; i.multiple = multiplo;
+    i.onchange = () => ok([...i.files]); i.click();
+  });
+}
+function riduci(file, max = 1600) {
+  return new Promise(ok => {
+    if (!file.type.startsWith('image/')) return ok(file);
+    const img = new Image(); const u = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+      c.toBlob(b => ok(b ? new File([b], (file.name || 'foto').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => ok(file); img.src = u;
+  });
+}
+async function carica(file) {
+  file = await riduci(file);
+  let tipo = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const blob = new Blob([file], { type: tipo });
+  await idb('file', 'readwrite', s => s.put({ blob, tipo, nome: file.name || 'file' }, id));
+  URLS[id] = URL.createObjectURL(blob);
+  return { id, nome: file.name || 'file' };
+}
+// apre un PDF o una foto salvati nel telefono
+window.apriFile = async id => {
+  const f = await idb('file', 'readonly', s => s.get(id)); if (!f) return avviso('File non trovato');
+  if (f.tipo.startsWith('image/')) return visore(URLS[id]);
+  const file = new File([f.blob], f.nome, { type: f.tipo });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: f.nome }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URLS[id]; a.target = '_blank'; a.download = /iPhone|iPad/i.test(navigator.userAgent) ? '' : f.nome; a.click();
+};
+
+// ---------- foglio (finestra dal basso) ----------
+function apriFoglio(titolo, html) { $('#foglioTitolo').textContent = titolo; $('#foglioCorpo').innerHTML = html; $('#foglio').classList.remove('nascosto'); $('.foglio-box').scrollTop = 0; }
+function chiudiFoglio() { $('#foglio').classList.add('nascosto'); }
+$('#foglioChiudi').onclick = chiudiFoglio;
+$('#foglio').onclick = e => { if (e.target.id === 'foglio') chiudiFoglio(); };
+function visore(src) {
+  const d = document.createElement('div'); d.className = 'visore';
+  d.innerHTML = `<img src="${src}"><button>✕</button>`; d.onclick = () => d.remove(); document.body.appendChild(d);
+}
+
+// ---------- avvio ----------
+async function avvio() {
+  await apriIDB();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  S = await idb('kv', 'readonly', s => s.get('db'));
+  if (S) { await caricaUrlFile(); return mostraApp(); }
+  $('#login').classList.remove('nascosto');
+}
+$('#btnImportaIniziali').onclick = () => importa(true);
+$('#btnVuota').onclick = async () => {
+  S = { moto: { modello: 'Honda Africa Twin', colore: '', targa: '', telaio: '', immatricolazione: '', acquisto: '', prezzo: null, cilindrata: 1100, scadBollo: '', scadAssicurazione: '', compagnia: '', scadRevisione: '', prossimaDescr: '', prossimaData: '', prossimaKm: null, foto: null },
+    kmStorico: [{ data: oggi(), km: 0, nota: '' }], documenti: { libretto: null, assicurazione: null }, mete: [], manutenzioni: [], durate: [], prossimoId: 1000 };
+  await salvaDb(); mostraApp();
+};
+function mostraApp() { $('#login').classList.add('nascosto'); $('#app').classList.remove('nascosto'); disegna(); }
+
+// importa: dati iniziali (dal file Excel) oppure una copia di sicurezza completa
+async function importa(iniziale) {
+  const [f] = await scegliFile('.json,application/json'); if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const dati = j.dati || j;
+    if (!dati.moto || !dati.mete || !dati.manutenzioni) throw new Error('File non valido');
+    if (!iniziale && !confirm('Sostituire TUTTI i dati attuali con quelli della copia di sicurezza?')) return;
+    avviso('Importazione in corso…');
+    await idb('file', 'readwrite', s => s.clear()); Object.keys(URLS).forEach(k => { URL.revokeObjectURL(URLS[k]); delete URLS[k]; });
+    for (const [id, x] of Object.entries(j.file || {})) {
+      const blob = await (await fetch(x.data)).blob();
+      await idb('file', 'readwrite', s => s.put({ blob, tipo: x.tipo, nome: x.nome }, id));
+    }
+    dati.prossimoId = dati.prossimoId || 1000; dati.documenti = dati.documenti || { libretto: null, assicurazione: null }; dati.durate = dati.durate || [];
+    S = dati; await salvaDb(); await caricaUrlFile(); chiudiFoglio(); mostraApp(); avviso('Dati importati');
+  } catch (e) { avviso('Impossibile importare: ' + e.message); }
+}
+window.importa = importa;
+async function esporta() {
+  avviso('Preparo la copia…');
+  const file = {};
+  const chiavi = await idb('file', 'readonly', s => s.getAllKeys());
+  for (const k of chiavi) {
+    const f = await idb('file', 'readonly', s => s.get(k));
+    const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f.blob); });
+    file[k] = { tipo: f.tipo, nome: f.nome, data };
+  }
+  const nome = `AfricaTwin_backup_${oggi()}.json`;
+  const blob = new Blob([JSON.stringify({ versione: 1, creato: new Date().toISOString(), dati: S, file })], { type: 'application/json' });
+  const fl = new File([blob], nome, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [fl] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [fl], title: nome }); } catch { }
+  } else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); }
+  S.ultimoBackup = oggi(); await salvaDb();
+}
+window.esporta = esporta;
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('attivo', x === b));
+  disegna(); window.scrollTo(0, 0);
+});
+function disegna() {
+  if (!S) return;
+  $('#titolo').textContent = { home: 'Africa Twin', mete: 'Mete', man: 'Manutenzione' }[tab];
+  ({ home: vistaHome, mete: vistaMete, man: vistaMan })[tab]();
+}
+
+// ---------- calcoli ----------
+const kmAttuali = () => S.kmStorico.reduce((m, k) => Math.max(m, k.km), 0);
+const ultimaMan = () => [...S.manutenzioni].sort(ordineMan)[0];
+function ordineMan(a, b) { return (b.data || '').localeCompare(a.data || '') || (b.km || 0) - (a.km || 0); }
+function ordineManReale(a, b) { // le voci senza data si collocano in base ai km
+  const ka = a.km ?? 0, kb = b.km ?? 0;
+  if (a.data && b.data) return b.data.localeCompare(a.data) || kb - ka;
+  return kb - ka || (b.data || '').localeCompare(a.data || '');
+}
+function badgeData(d) {
+  const g = giorniA(d); if (g === null) return '<span class="badge grigio">da impostare</span>';
+  if (g < 0) return `<span class="badge rosso">scaduto da ${-g} gg</span>`;
+  if (g <= 30) return `<span class="badge rosso">tra ${g} gg</span>`;
+  if (g <= 60) return `<span class="badge giallo">tra ${g} gg</span>`;
+  return `<span class="badge">tra ${g} gg</span>`;
+}
+
+// ---------- HOME ----------
+function vistaHome() {
+  const m = S.moto, km = kmAttuali(), u = [...S.manutenzioni].sort(ordineManReale)[0];
+  const mancanoKm = m.prossimaKm ? m.prossimaKm - km : null;
+  const bk = mancanoKm === null ? '' : mancanoKm < 0 ? `<span class="badge rosso">superati di ${(-mancanoKm).toLocaleString('it-IT')} km</span>` : mancanoKm <= 1000 ? `<span class="badge giallo">mancano ${mancanoKm.toLocaleString('it-IT')} km</span>` : `<span class="badge">mancano ${mancanoKm.toLocaleString('it-IT')} km</span>`;
+  const ultimoKm = S.kmStorico[S.kmStorico.length - 1];
+  const doc = (tipo, nome) => {
+    const d = S.documenti[tipo];
+    return `<div class="riga"><div><b>${nome}</b>${d ? `<small>${esc(d.nome)} · caricato il ${dataF(d.caricato)}</small>` : '<small>Nessun PDF caricato</small>'}</div>
+      <div style="display:flex;gap:6px">${d ? `<button class="btn piccolo primario" onclick="apriFile('${d.file}')">Apri</button>` : ''}
+      <button class="btn piccolo" onclick="caricaDoc('${tipo}')">${d ? 'Sostituisci' : 'Carica PDF'}</button></div></div>`;
+  };
+  const gb = S.ultimoBackup ? -giorniA(S.ultimoBackup) : 999;
+  $('#vista').innerHTML = `${gb > 30 ? `<div class="card" style="background:#fff7e6" onclick="$('#btnMenu').click()">💾 <b>${S.ultimoBackup ? 'Ultima copia di sicurezza ' + gb + ' giorni fa' : 'Non hai ancora fatto una copia di sicurezza'}</b><br><small>Tocca qui per salvarla (dati, foto e PDF sono solo nel telefono)</small></div>` : ''}
+  <div class="card hero" style="background-image:url('${m.foto ? fileUrl(m.foto) : 'sfondo.jpg'}')">
+    <div class="loghi"><img src="logo-honda.png" alt="Honda" class="l-honda"><img src="logo-africatwin.png" alt="Africa Twin" class="l-at"></div>
+    <div class="hero-testo"><div class="modello">${esc(m.modello)}</div><div class="sotto">${esc(m.colore)} · ${m.cilindrata || ''} cc · ${esc(m.targa)}</div>
+    <div class="azioni"><button class="btn piccolo" onclick="fotoMoto()">📷 ${m.foto ? 'Cambia sfondo' : 'Usa una tua foto'}</button>${m.foto ? '<button class="btn piccolo" onclick="togliFotoMoto()">Sfondo originale</button>' : ''}</div></div></div>
+
+  <div class="card km"><div><small>KM ATTUALI</small><span class="valore">${km.toLocaleString('it-IT')}</span>
+    <small>aggiornati il ${dataF(ultimoKm.data)}</small></div>
+    <button class="btn primario" onclick="formKm()">Aggiorna km</button></div>
+
+  <div class="card"><h3>Dati moto <button class="btn piccolo" onclick="formMoto()">Modifica</button></h3>
+    <div class="griglia">
+      <div class="dato"><small>Targa</small><b>${esc(m.targa)}</b></div>
+      <div class="dato"><small>Immatricolazione</small><b>${dataF(m.immatricolazione)}</b></div>
+      <div class="dato" style="grid-column:1/3" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(m.telaio)}').then(()=>avviso('Telaio copiato'))"><small>N° telaio (tocca per copiare)</small><b>${esc(m.telaio)}</b></div>
+      <div class="dato"><small>Data acquisto</small><b>${dataF(m.acquisto)}</b></div>
+      <div class="dato"><small>Prezzo</small><b>${euro(m.prezzo)}</b></div>
+    </div></div>
+
+  <div class="card"><h3>Scadenze</h3>
+    <div class="riga"><div><b>Bollo</b><small>${dataF(m.scadBollo) || '—'}</small></div>${badgeData(m.scadBollo)}</div>
+    <div class="riga"><div><b>Assicurazione</b><small>${dataF(m.scadAssicurazione) || '—'} ${m.compagnia ? '· ' + esc(m.compagnia) : ''}</small></div>${badgeData(m.scadAssicurazione)}</div>
+    <div class="riga"><div><b>Revisione</b><small>${dataF(m.scadRevisione) || '—'}</small></div>${badgeData(m.scadRevisione)}</div>
+  </div>
+
+  <div class="card"><h3>Manutenzione</h3>
+    <div class="riga"><div><small>ULTIMA</small><b>${u ? esc(u.titolo) : '—'}</b><small>${u ? [dataF(u.data), kmF(u.km), esc(u.luogo)].filter(Boolean).join(' · ') : ''}</small></div></div>
+    <div class="riga"><div><small>PROSSIMA</small><b>${esc(m.prossimaDescr) || '—'}</b><small>${[m.prossimaData ? 'entro il ' + dataF(m.prossimaData) : '', m.prossimaKm ? 'o a ' + kmF(m.prossimaKm) : ''].filter(Boolean).join(' ')}</small></div>
+      <div style="text-align:right">${m.prossimaData ? badgeData(m.prossimaData) : ''}<div style="height:4px"></div>${bk}</div></div>
+    <div class="azioni"><button class="btn piccolo" onclick="formProssima()">Modifica prossima</button><button class="btn piccolo" onclick="vaiA('man')">Vedi storico</button></div>
+  </div>
+
+  <div class="card"><h3>Documenti</h3>${doc('libretto', 'Libretto di circolazione')}${doc('assicurazione', 'Assicurazione')}</div>`;
+}
+window.vaiA = t => document.querySelector(`nav button[data-tab="${t}"]`).click();
+
+window.caricaDoc = async tipo => {
+  const [f] = await scegliFile('application/pdf,image/*'); if (!f) return;
+  try { avviso('Caricamento…'); const r = await carica(f); await chiama('PUT', '/api/documento/' + tipo, { file: r.id, nome: r.nome }); await ricarica(); avviso('Documento salvato'); }
+  catch (e) { avviso(e.message); }
+};
+window.togliFotoMoto = async () => { await chiama('PUT', '/api/moto', { foto: null }); await ricarica(); };
+window.fotoMoto = async () => {
+  const [f] = await scegliFile('image/*'); if (!f) return;
+  try { avviso('Caricamento…'); const r = await carica(f); await chiama('PUT', '/api/moto', { foto: r.id }); await ricarica(); }
+  catch (e) { avviso(e.message); }
+};
+window.formKm = () => {
+  const righe = [...S.kmStorico].map((k, i) => ({ ...k, i })).reverse().slice(0, 15).map(k =>
+    `<div class="riga"><div><b>${kmF(k.km)}</b><small>${dataF(k.data)} ${esc(k.nota)}</small></div>${S.kmStorico.length > 1 ? `<button class="btn piccolo pericolo" onclick="togliKm(${k.i})">✕</button>` : ''}</div>`).join('');
+  apriFoglio('Aggiorna km', `
+    <label>Km letti sul contachilometri</label><input id="fKm" type="number" inputmode="numeric" value="${kmAttuali()}">
+    <label>Data</label><input id="fKmData" type="date" value="${oggi()}">
+    <label>Nota (facoltativa)</label><input id="fKmNota" placeholder="es. rientro dal giro in Francia">
+    <div class="azioni"><button class="btn primario pieno" onclick="salvaKm()">Salva</button></div>
+    <div class="nota">ℹ️ <b>Bluetooth:</b> la moto si collega al telefono con l'app Honda, ma Honda non permette ad altre app di leggere i km. Per questo vanno inseriti a mano: bastano 5 secondi a fine giro. Quando registri una manutenzione con i km, il contatore si aggiorna da solo.</div>
+    <div class="card" style="margin-top:12px"><h3>Storico km</h3>${righe}</div>`);
+};
+window.salvaKm = async () => {
+  try { await chiama('POST', '/api/km', { km: $('#fKm').value, data: $('#fKmData').value, nota: $('#fKmNota').value }); chiudiFoglio(); await ricarica(); avviso('Km aggiornati'); }
+  catch (e) { avviso(e.message); }
+};
+window.togliKm = async i => { if (!confirm('Eliminare questa lettura?')) return; await chiama('DELETE', '/api/km?i=' + i); await ricarica(); formKm(); };
+
+const campo = (id, et, val, tipo = 'text') => `<label>${et}</label><input id="${id}" type="${tipo}" value="${esc(val ?? '')}" ${tipo === 'number' ? 'inputmode="decimal" step="any"' : ''}>`;
+window.formMoto = () => {
+  const m = S.moto;
+  apriFoglio('Dati moto', campo('mModello', 'Modello', m.modello) + campo('mColore', 'Colore', m.colore) + campo('mTarga', 'Targa', m.targa) +
+    campo('mTelaio', 'N° telaio', m.telaio) + campo('mImm', 'Immatricolazione', m.immatricolazione, 'date') + campo('mAcq', 'Data acquisto', m.acquisto, 'date') +
+    campo('mPrezzo', 'Prezzo (€)', m.prezzo, 'number') + campo('mCc', 'Cilindrata (cc)', m.cilindrata, 'number') +
+    '<div class="sezione">Scadenze</div>' + campo('mBollo', 'Scadenza bollo', m.scadBollo, 'date') + campo('mAss', 'Scadenza assicurazione', m.scadAssicurazione, 'date') +
+    campo('mComp', 'Compagnia assicurativa', m.compagnia) + campo('mRev', 'Scadenza revisione', m.scadRevisione, 'date') +
+    '<div class="azioni"><button class="btn primario pieno" onclick="salvaMoto()">Salva</button></div>');
+};
+window.salvaMoto = async () => {
+  const v = id => $('#' + id).value;
+  try {
+    await chiama('PUT', '/api/moto', { modello: v('mModello'), colore: v('mColore'), targa: v('mTarga'), telaio: v('mTelaio'), immatricolazione: v('mImm'), acquisto: v('mAcq'),
+      prezzo: v('mPrezzo'), cilindrata: v('mCc'), scadBollo: v('mBollo'), scadAssicurazione: v('mAss'), compagnia: v('mComp'), scadRevisione: v('mRev') });
+    chiudiFoglio(); await ricarica(); avviso('Dati salvati');
+  } catch (e) { avviso(e.message); }
+};
+window.formProssima = () => {
+  const m = S.moto;
+  apriFoglio('Prossima manutenzione', campo('pDescr', 'Cosa fare', m.prossimaDescr) + campo('pData', 'Entro la data', m.prossimaData, 'date') + campo('pKm', 'Oppure entro i km', m.prossimaKm, 'number') +
+    '<div class="nota">Vale la scadenza che arriva prima. Se l\'ultimo tagliando è stato fatto a una certa data e a certi km, aggiungi l\'intervallo indicato nel libretto di uso e manutenzione Honda.</div>' +
+    '<div class="azioni"><button class="btn primario pieno" onclick="salvaProssima()">Salva</button></div>');
+};
+window.salvaProssima = async () => {
+  try { await chiama('PUT', '/api/moto', { prossimaDescr: $('#pDescr').value, prossimaData: $('#pData').value, prossimaKm: $('#pKm').value }); chiudiFoglio(); await ricarica(); avviso('Salvato'); }
+  catch (e) { avviso(e.message); }
+};
+
+// ---------- METE ----------
+const CAT = ['Colli e passi', 'Strade suggestive', 'Gallerie', 'Altro'];
+function meteFiltrate() {
+  const t = filtroMete.testo.toLowerCase();
+  return S.mete.filter(m => (filtroMete.stato === 'tutte' || (filtroMete.stato === 'fatte') === m.fatto) &&
+    (filtroMete.cat === 'Tutte' || m.categoria === filtroMete.cat) && (!t || m.nome.toLowerCase().includes(t)));
+}
+function vistaMete() {
+  const tot = S.mete.length, fatte = S.mete.filter(m => m.fatto).length;
+  const cats = [...new Set([...CAT.filter(c => S.mete.some(m => m.categoria === c)), ...S.mete.map(m => m.categoria)])];
+  const lista = meteFiltrate();
+  let html = `<div class="card"><div class="riga" style="padding:0"><div><b>${fatte} fatte su ${tot}</b><small>${tot - fatte} ancora da fare</small></div><button class="btn primario piccolo" onclick="formMeta()">+ Nuova meta</button></div>
+    <div class="progresso"><div style="width:${tot ? fatte / tot * 100 : 0}%"></div></div></div>
+    <input class="cerca" id="cercaMeta" placeholder="🔍 Cerca una meta…" value="${esc(filtroMete.testo)}">
+    <div class="chips">${['tutte', 'da fare', 'fatte'].map(s => `<span class="chip ${filtroMete.stato === s ? 'attivo' : ''}" onclick="filtraMete('stato','${s}')">${s[0].toUpperCase() + s.slice(1)}</span>`).join('')}</div>
+    <div class="chips">${['Tutte', ...cats].map(c => `<span class="chip ${filtroMete.cat === c ? 'attivo' : ''}" onclick="filtraMete('cat','${esc(c)}')">${esc(c)}</span>`).join('')}</div>`;
+  for (const c of cats) {
+    const l = lista.filter(m => m.categoria === c).sort((a, b) => (b.altezza || 0) - (a.altezza || 0) || a.nome.localeCompare(b.nome));
+    if (!l.length) continue;
+    html += `<div class="sezione">${esc(c)} (${l.length})</div>` + l.map(m => `
+      <div class="meta" onclick="apriMeta(${m.id})">
+        <div class="mini">${m.foto.length ? `<img src="${fileUrl(m.foto[0])}" loading="lazy" alt="">` : (c === 'Gallerie' ? '🚇' : c === 'Strade suggestive' ? '🛣️' : '⛰️')}</div>
+        <div class="info"><b>${esc(m.nome)}</b><small>${m.altezza ? m.altezza.toLocaleString('it-IT') + ' m' : ''}${m.foto.length ? ' · 📷 ' + m.foto.length : ''}${m.data ? ' · ' + dataF(m.data) : ''}</small></div>
+        <div class="spunta ${m.fatto ? 'si' : ''}" onclick="event.stopPropagation();spunta(${m.id})">${m.fatto ? '✓' : ''}</div>
+      </div>`).join('');
+  }
+  if (!lista.length) html += '<div class="vuoto">Nessuna meta trovata</div>';
+  $('#vista').innerHTML = html;
+  const i = $('#cercaMeta'); i.oninput = () => { filtroMete.testo = i.value; const pos = i.selectionStart; vistaMete(); const n = $('#cercaMeta'); n.focus(); n.setSelectionRange(pos, pos); };
+}
+window.filtraMete = (k, v) => { filtroMete[k] = v; vistaMete(); };
+window.spunta = async id => {
+  const m = S.mete.find(x => x.id === id);
+  await chiama('PUT', '/api/mete/' + id, { fatto: !m.fatto, data: !m.fatto && !m.data ? oggi() : m.data });
+  await ricarica(); avviso(!m.fatto ? '✓ ' + m.nome + ' fatta!' : 'Segnata da fare');
+};
+window.apriMeta = id => {
+  const m = S.mete.find(x => x.id === id);
+  apriFoglio(m.nome, `
+    <div class="card"><div class="riga" style="padding:0"><div><b>${esc(m.categoria)}</b><small>${m.altezza ? m.altezza.toLocaleString('it-IT') + ' m s.l.m.' : ''}</small></div>
+      <button class="btn ${m.fatto ? 'primario' : ''}" onclick="spunta(${m.id}).then(()=>apriMeta(${m.id}))">${m.fatto ? '✓ Fatta' : 'Segna come fatta'}</button></div>
+      ${m.data ? `<small style="color:var(--grigio)">Fatta il ${dataF(m.data)}</small>` : ''}</div>
+    <div class="card"><h3>Foto (${m.foto.length}) <button class="btn piccolo primario" onclick="aggiungiFoto(${m.id})">📷 Aggiungi</button></h3>
+      ${m.foto.length ? `<div class="galleria">${m.foto.map(f => `<div><img src="${fileUrl(f)}" onclick="visore('${fileUrl(f)}')" alt=""><button onclick="togliFoto(${m.id},'${f}')">✕</button></div>`).join('')}</div>` : '<small style="color:var(--grigio)">Nessuna foto. Tocca "Aggiungi" per scattarla o sceglierla dalla galleria.</small>'}
+    </div>
+    ${m.note ? `<div class="card"><h3>Note</h3>${esc(m.note).replace(/\n/g, '<br>')}</div>` : ''}
+    <div class="azioni"><button class="btn" onclick="formMeta(${m.id})">✏️ Modifica</button>
+      <a class="btn" target="_blank" href="https://www.google.com/maps/search/${encodeURIComponent(m.nome)}">🗺️ Mappa</a>
+      <button class="btn pericolo" onclick="eliminaMeta(${m.id})">Elimina</button></div>`);
+};
+window.visore = visore;
+window.aggiungiFoto = async id => {
+  const files = await scegliFile('image/*', true); if (!files.length) return;
+  try {
+    const m = S.mete.find(x => x.id === id), nuove = [];
+    for (let i = 0; i < files.length; i++) { avviso(`Caricamento foto ${i + 1} di ${files.length}…`); nuove.push((await carica(files[i])).id); }
+    await chiama('PUT', '/api/mete/' + id, { foto: [...m.foto, ...nuove] }); await ricarica(); apriMeta(id); avviso('Foto salvate');
+  } catch (e) { avviso(e.message); }
+};
+window.togliFoto = async (id, f) => {
+  if (!confirm('Eliminare questa foto?')) return;
+  const m = S.mete.find(x => x.id === id);
+  await chiama('PUT', '/api/mete/' + id, { foto: m.foto.filter(x => x !== f) }); await ricarica(); apriMeta(id);
+};
+window.formMeta = id => {
+  const m = id ? S.mete.find(x => x.id === id) : { nome: '', categoria: filtroMete.cat !== 'Tutte' ? filtroMete.cat : 'Colli e passi', altezza: '', fatto: false, data: '', note: '' };
+  const cats = [...new Set([...CAT, ...S.mete.map(x => x.categoria)])];
+  apriFoglio(id ? 'Modifica meta' : 'Nuova meta', campo('eNome', 'Nome', m.nome) +
+    `<label>Categoria</label><select id="eCat">${cats.map(c => `<option ${c === m.categoria ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` +
+    campo('eAlt', 'Altitudine (m)', m.altezza, 'number') + `<label><input type="checkbox" id="eFatto" style="width:auto" ${m.fatto ? 'checked' : ''}> Già fatta</label>` +
+    campo('eData', 'Data in cui l\'hai fatta', m.data, 'date') + `<label>Note</label><textarea id="eNote">${esc(m.note)}</textarea>` +
+    `<div class="azioni"><button class="btn primario pieno" onclick="salvaMeta(${id || 0})">Salva</button></div>`);
+};
+window.salvaMeta = async id => {
+  const b = { nome: $('#eNome').value, categoria: $('#eCat').value, altezza: $('#eAlt').value, fatto: $('#eFatto').checked, data: $('#eData').value, note: $('#eNote').value };
+  if (!b.nome.trim()) return avviso('Scrivi il nome della meta');
+  try { const r = id ? await chiama('PUT', '/api/mete/' + id, b) : await chiama('POST', '/api/mete', b); await ricarica(); apriMeta(r.id); avviso('Meta salvata'); }
+  catch (e) { avviso(e.message); }
+};
+window.eliminaMeta = async id => { if (!confirm('Eliminare questa meta e le sue foto?')) return; await chiama('DELETE', '/api/mete/' + id); chiudiFoglio(); await ricarica(); };
+
+// ---------- MANUTENZIONE ----------
+function vistaMan() {
+  const tot = S.manutenzioni.reduce((s, m) => s + (m.costo || 0), 0);
+  const t = filtroMan.toLowerCase();
+  const lista = [...S.manutenzioni].sort(ordineManReale).filter(m => !t || JSON.stringify([m.titolo, m.luogo, m.note, m.ricambi]).toLowerCase().includes(t));
+  $('#vista').innerHTML = `
+    <div class="totali"><div class="card"><b>${euro(tot)}</b><small>spesi in manutenzione</small></div><div class="card"><b>${S.manutenzioni.length}</b><small>interventi</small></div></div>
+    <button class="btn primario pieno" onclick="formMan()" style="margin-bottom:12px">+ Nuova manutenzione</button>
+    <input class="cerca" id="cercaMan" placeholder="🔍 Cerca (tagliando, pastiglie, Capello…)" value="${esc(filtroMan)}">
+    ${lista.map(m => `
+      <div class="man" onclick="espandi(${m.id})">
+        <div class="testa"><div><b>${esc(m.titolo)}</b><br><small>${[m.data ? dataF(m.data) : '<span style="color:var(--rosso)">data da inserire</span>', kmF(m.km), esc(m.luogo)].filter(Boolean).join(' · ')}</small></div>
+        <div class="prezzo">${euro(m.costo)}</div></div>
+        ${aperta === m.id ? dettaglioMan(m) : ''}
+      </div>`).join('') || '<div class="vuoto">Nessuna manutenzione trovata</div>'}
+    <div class="card" style="margin-top:14px"><h3>Durate rilevate</h3>${S.durate.map(d => `<div class="riga"><span>${esc(d[0])}</span><b>${esc(d[1])}</b></div>`).join('')}</div>`;
+  const i = $('#cercaMan'); i.oninput = () => { filtroMan = i.value; const pos = i.selectionStart; vistaMan(); const n = $('#cercaMan'); n.focus(); n.setSelectionRange(pos, pos); };
+}
+function dettaglioMan(m) {
+  return `<div class="dett" onclick="event.stopPropagation()">
+    ${m.ricambi.length ? '<b>Ricambi e lavori</b>' + m.ricambi.map(r => `<div class="ricambio">${esc(r.descrizione)}${r.prezzo !== null && r.prezzo !== undefined ? ` — <b>${euro(r.prezzo)}</b>` : ''}
+      <small>${[r.codice ? 'Cod. ' + esc(r.codice) : '', r.qta ? 'Q.tà ' + r.qta : '', r.presso ? 'Presso: ' + esc(r.presso) : ''].filter(Boolean).join(' · ')}</small></div>`).join('') : ''}
+    ${m.note ? `<div class="nota" style="background:#f6f6f8">${esc(m.note).replace(/\n/g, '<br>')}</div>` : ''}
+    ${m.allegati.length ? '<div style="margin-top:8px"><b>Allegati</b>' + m.allegati.map(a => `<div><a href="#" onclick="event.preventDefault();apriFile('${a.file}')">📎 ${esc(a.nome)}</a></div>`).join('') + '</div>' : ''}
+    <div class="azioni"><button class="btn piccolo" onclick="formMan(${m.id})">✏️ Modifica</button><button class="btn piccolo" onclick="formMan(${m.id},true)">⧉ Duplica</button><button class="btn piccolo pericolo" onclick="eliminaMan(${m.id})">Elimina</button></div></div>`;
+}
+window.espandi = id => { aperta = aperta === id ? null : id; vistaMan(); };
+let bozza = null;
+window.formMan = (id, duplica) => {
+  const o = id ? S.manutenzioni.find(x => x.id === id) : null;
+  bozza = o ? JSON.parse(JSON.stringify(o)) : { titolo: '', data: oggi(), km: kmAttuali(), luogo: '', costo: '', note: '', ricambi: [{ codice: '', descrizione: '', qta: 1, prezzo: '', presso: '' }], allegati: [] };
+  if (duplica) { delete bozza.id; bozza.data = oggi(); bozza.km = kmAttuali(); bozza.allegati = []; }
+  const titoli = [...new Set(S.manutenzioni.map(m => m.titolo))], luoghi = [...new Set(S.manutenzioni.map(m => m.luogo).filter(Boolean))];
+  apriFoglio(id && !duplica ? 'Modifica manutenzione' : 'Nuova manutenzione', `
+    ${campo('nTitolo', 'Intervento', bozza.titolo)}<datalist id="dlTitoli">${titoli.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+    <div class="griglia"><div>${campo('nData', 'Data', bozza.data, 'date')}</div><div>${campo('nKm', 'Km', bozza.km, 'number')}</div></div>
+    ${campo('nLuogo', 'Luogo / officina', bozza.luogo)}<datalist id="dlLuoghi">${luoghi.map(t => `<option value="${esc(t)}">`).join('')}</datalist>
+    <div class="sezione">Ricambi e lavori</div><div id="nRicambi"></div>
+    <button class="btn piccolo" onclick="leggiRicambi();bozza.ricambi.push({codice:'',descrizione:'',qta:1,prezzo:'',presso:''});disegnaRicambi()">+ Aggiungi riga</button>
+    <label>Costo totale (€)</label><div style="display:flex;gap:6px"><input id="nCosto" type="number" inputmode="decimal" step="any" value="${bozza.costo ?? ''}"><button class="btn piccolo" onclick="calcolaTot()">Somma righe</button></div>
+    <label>Note</label><textarea id="nNote">${esc(bozza.note)}</textarea>
+    <div class="sezione">Allegati (fatture, scontrini)</div><div id="nAllegati"></div>
+    <button class="btn piccolo" onclick="aggiungiAllegato()">📎 Allega PDF o foto</button>
+    <div class="azioni"><button class="btn primario pieno" onclick="salvaMan(${id && !duplica ? id : 0})">Salva manutenzione</button></div>`);
+  $('#nTitolo').setAttribute('list', 'dlTitoli'); $('#nLuogo').setAttribute('list', 'dlLuoghi');
+  disegnaRicambi(); disegnaAllegati();
+};
+window.disegnaRicambi = () => {
+  $('#nRicambi').innerHTML = bozza.ricambi.map((r, i) => `<div class="rcard">
+    <input data-i="${i}" data-k="descrizione" placeholder="Descrizione (es. filtro olio)" value="${esc(r.descrizione)}">
+    <div class="r2"><input data-i="${i}" data-k="codice" placeholder="Codice" value="${esc(r.codice)}"><input data-i="${i}" data-k="presso" placeholder="Acquistato presso" value="${esc(r.presso)}"></div>
+    <div class="r2"><input data-i="${i}" data-k="qta" type="number" inputmode="decimal" placeholder="Q.tà" value="${r.qta ?? ''}"><input data-i="${i}" data-k="prezzo" type="number" inputmode="decimal" step="any" placeholder="Prezzo €" value="${r.prezzo ?? ''}"></div>
+    <button class="btn piccolo pericolo" onclick="leggiRicambi();bozza.ricambi.splice(${i},1);disegnaRicambi()">Rimuovi riga</button></div>`).join('');
+};
+window.leggiRicambi = () => document.querySelectorAll('#nRicambi input').forEach(x => bozza.ricambi[x.dataset.i][x.dataset.k] = x.value);
+window.calcolaTot = () => { leggiRicambi(); $('#nCosto').value = bozza.ricambi.reduce((s, r) => s + (Number(r.prezzo) || 0), 0).toFixed(2); };
+function disegnaAllegati() {
+  $('#nAllegati').innerHTML = bozza.allegati.map((a, i) => `<div class="riga"><span>📎 ${esc(a.nome)}</span><button class="btn piccolo pericolo" onclick="bozza.allegati.splice(${i},1);disegnaAllegati()">✕</button></div>`).join('');
+}
+window.disegnaAllegati = disegnaAllegati;
+window.aggiungiAllegato = async () => {
+  const files = await scegliFile('application/pdf,image/*', true);
+  try { for (const f of files) { avviso('Caricamento…'); const r = await carica(f); bozza.allegati.push({ file: r.id, nome: r.nome }); } disegnaAllegati(); }
+  catch (e) { avviso(e.message); }
+};
+window.salvaMan = async id => {
+  leggiRicambi();
+  const b = { ...bozza, titolo: $('#nTitolo').value, data: $('#nData').value, km: $('#nKm').value, luogo: $('#nLuogo').value, costo: $('#nCosto').value, note: $('#nNote').value };
+  if (!b.titolo.trim()) return avviso('Scrivi che intervento hai fatto');
+  try {
+    const r = id ? await chiama('PUT', '/api/manutenzioni/' + id, b) : await chiama('POST', '/api/manutenzioni', b);
+    aperta = r.id; chiudiFoglio(); await ricarica(); avviso('Manutenzione salvata');
+    if (!id) setTimeout(() => { if (confirm('Vuoi aggiornare anche la "prossima manutenzione" in Home?')) { vaiA('home'); formProssima(); } }, 400);
+  } catch (e) { avviso(e.message); }
+};
+window.eliminaMan = async id => { if (!confirm('Eliminare questa manutenzione?')) return; await chiama('DELETE', '/api/manutenzioni/' + id); aperta = null; await ricarica(); };
+
+// ---------- impostazioni ----------
+$('#btnMenu').onclick = async () => {
+  let spazio = '';
+  if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); spazio = `Spazio usato: ${(e.usage / 1048576).toFixed(1)} MB`; }
+  apriFoglio('Impostazioni', `
+  <div class="card"><h3>Copia di sicurezza</h3>
+  <small>Tutto (dati, foto e PDF) è salvato <b>solo in questo telefono</b>. Fai ogni tanto una copia e conservala su Google Drive, sulla mail o sul PC: se cambi o perdi il telefono, la reimporti e ritrovi tutto.<br>
+  ${S.ultimoBackup ? 'Ultima copia: ' + dataF(S.ultimoBackup) : '<b style="color:var(--rosso)">Nessuna copia fatta finora</b>'} · ${spazio}</small>
+  <div class="azioni"><button class="btn primario" onclick="esporta()">⬇️ Salva copia</button><button class="btn" onclick="importa(false)">⬆️ Ripristina copia</button></div></div>
+  <div class="card"><h3>Installa sul telefono</h3><small><b>Android (Chrome):</b> menu ⋮ → "Installa app" / "Aggiungi a schermata Home".<br><b>iPhone (Safari):</b> Condividi → "Aggiungi alla schermata Home".</small></div>`);
+};
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+avvio();

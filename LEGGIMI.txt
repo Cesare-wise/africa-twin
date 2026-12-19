@@ -1,0 +1,28 @@
+APP AFRICA TWIN - VERSIONE "SOLO TELEFONO"
+
+Dati, foto e PDF restano SOLO nella memoria del telefono: niente server e niente password.
+Il sito serve solo a "scaricare" l'app la prima volta (poi funziona anche senza internet).
+In questa cartella NON ci sono dati personali: i dati sono nel file separato
+AfricaTwin_dati_iniziali.json, che NON va caricato su GitHub.
+
+PASSO 1 - PUBBLICA L'APP (gratis, GitHub Pages)
+- Su github.com: "New repository", nome per esempio  africa-twin , tipo PUBLIC (le Pages gratuite lo richiedono;
+  dentro c'è solo il programma, nessun dato).
+- "Add file" > "Upload files": trascina TUTTI i file di questa cartella > "Commit changes".
+- Settings > Pages > Source: "Deploy from a branch", Branch: main, cartella / (root) > Save.
+- Dopo 1-2 minuti l'indirizzo è:  https://TUONOME.github.io/africa-twin/
+
+PASSO 2 - DATI INIZIALI SUL TELEFONO
+- Mandati per mail (o salva su Drive) il file AfricaTwin_dati_iniziali.json e scaricalo sul telefono.
+
+PASSO 3 - INSTALLA
+- Apri l'indirizzo con Chrome (Android) o Safari (iPhone).
+- "Carica dati iniziali" > scegli AfricaTwin_dati_iniziali.json.
+- Android: menu ⋮ > "Installa app".  iPhone: Condividi > "Aggiungi alla schermata Home".
+  IMPORTANTE su iPhone: installala PRIMA e carica i dati DALL'ICONA installata (Safari e app installata
+  hanno memorie separate).
+
+COPIA DI SICUREZZA
+- ⚙️ > "Salva copia": crea un file con dati, foto e PDF. Conservalo su Drive/mail/PC.
+- Se cambi telefono: installi l'app e scegli "Carica dati iniziali" usando la copia di sicurezza.
+- Non cancellare i "dati del sito" dal browser: cancelleresti anche l'archivio dell'app.
