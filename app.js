@@ -227,8 +227,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 });
 function disegna() {
   if (!S) return;
-  $('#titolo').textContent = { home: 'Africa Twin', mete: 'Mete', man: 'Manutenzione', equip: 'Equipaggiamento' }[tab];
-  ({ home: vistaHome, mete: vistaMete, man: vistaMan, equip: vistaEquip })[tab]();
+  $('#titolo').textContent = { home: 'Africa Twin', mete: 'Mete', man: 'Manutenzione', equip: 'Equipaggiamento', manuale: 'Manuale' }[tab];
+  ({ home: vistaHome, mete: vistaMete, man: vistaMan, equip: vistaEquip, manuale: vistaManuale })[tab]();
 }
 
 // ---------- calcoli ----------
@@ -443,7 +443,8 @@ function vistaMan() {
   const lista = [...S.manutenzioni].sort(ordineManReale).filter(m => !t || JSON.stringify([m.titolo, m.luogo, m.note, m.ricambi]).toLowerCase().includes(t));
   $('#vista').innerHTML = `
     <div class="totali"><div class="card"><b>${euro(tot)}</b><small>spesi in manutenzione</small></div><div class="card"><b>${S.manutenzioni.length}</b><small>interventi</small></div></div>
-    <button class="btn primario pieno" onclick="formMan()" style="margin-bottom:12px">+ Nuova manutenzione</button>
+    <button class="btn primario pieno" onclick="formMan()" style="margin-bottom:8px">+ Nuova manutenzione</button>
+    <div class="chips"><span class="chip" onclick="manualeSu('Programma di manutenzione')">📖 Programma tagliandi</span><span class="chip" onclick="manualeSu('Olio motore')">📖 Olio motore</span><span class="chip" onclick="manualeSu('Catena di trasmissione')">📖 Catena</span><span class="chip" onclick="manualeSu('Freni')">📖 Freni</span><span class="chip" onclick="manualeSu('Elementi essenziali')">📖 Pneumatici e controlli</span></div>
     <input class="cerca" id="cercaMan" placeholder="🔍 Cerca (tagliando, pastiglie, Capello…)" value="${esc(filtroMan)}">
     ${lista.map(m => `
       <div class="man" onclick="espandi(${m.id})">
@@ -611,6 +612,109 @@ window.importaEquip = async () => {
   } catch (err) { avviso('Impossibile importare: ' + err.message); }
 };
 
+
+// ---------- MANUALE D'USO E MANUTENZIONE (CRF1100L) ----------
+const MAN = { s: null, testo: null, q: '', aperti: {} };
+const CACHE_MAN = 'africatwin-manuale-1';
+const PER_STRISCIA = 8;
+const normal = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, "'");
+const RAPIDE = ['Olio motore', 'Pressione pneumatici', 'Catena', 'Programma di manutenzione', 'Fusibili', 'Spie', 'Batteria', 'Liquido freni', 'Pastiglie', 'Foratura', 'Sospensione', 'DCT', 'Lampadina', 'Refrigerante', 'Torque Control', 'Cruise control'];
+async function caricaManuale() {
+  if (MAN.s) return;
+  MAN.s = await (await fetch('manuale/struttura.json')).json();
+  fetch('manuale/testo.json').then(r => r.json()).then(t => { MAN.testo = t.map(normal); MAN.testoOrig = t; if (tab === 'manuale' && MAN.q) vistaManuale(); });
+}
+const stampata = p => p - MAN.s.off;                 // numero di pagina scritto sul manuale
+const pdfDa = n => n + MAN.s.off;
+function htmlPagina(p) {
+  const k = Math.floor((p - 1) / PER_STRISCIA), n = Math.min(PER_STRISCIA, MAN.s.pagine - k * PER_STRISCIA), j = (p - 1) % PER_STRISCIA;
+  const pos = n > 1 ? j / (n - 1) * 100 : 0;
+  return `<div class="pag" id="pag${p}" style="background-image:url('manuale/s${String(k + 1).padStart(2, '0')}.jpg');background-size:100% ${n * 100}%;background-position:0 ${pos}%" onclick="zoomPagina(${p})"></div>
+    <div class="pag-num">${stampata(p) > 0 ? 'P. ' + stampata(p) : ''}</div>`;
+}
+const argomentoDi = p => MAN.s.argomenti.find(a => a.da <= p && p <= a.a);
+async function vistaManuale() {
+  $('#vista').innerHTML = '<div class="vuoto">Caricamento del manuale…</div>';
+  try { await caricaManuale(); } catch { $('#vista').innerHTML = '<div class="vuoto">Manuale non disponibile senza connessione. Collegati a internet e riprova.</div>'; return; }
+  const q = MAN.q.trim();
+  let html = `<div class="card" style="padding:12px"><b>📖 Honda CRF1100L Africa Twin</b><br><small style="color:var(--grigio)">Uso e manutenzione · ${MAN.s.pagine} pagine. La tua moto: <b>CRF1100L/DCT</b>.</small></div>
+    <input class="cerca" id="cercaMan2" placeholder="🔍 Cerca nel manuale (es. olio, catena, spia…)" value="${esc(MAN.q)}">
+    <div class="chips">${RAPIDE.map(r => `<span class="chip" onclick="cercaManuale('${r}')">${r}</span>`).join('')}</div>`;
+  if (!q) {
+    const capitoli = [...new Set(MAN.s.argomenti.map(a => a.cap))];
+    html += capitoli.map(c => {
+      const l = MAN.s.argomenti.filter(a => a.cap === c), aperto = MAN.aperti[c];
+      return `<div class="card" style="padding:0;overflow:hidden"><div class="cap-testa" onclick="MAN.aperti['${c}']=!MAN.aperti['${c}'];vistaManuale()"><b>${esc(c)}</b><span>${l.length} ${aperto ? '▲' : '▼'}</span></div>
+        ${aperto ? l.map(a => `<div class="arg" onclick="apriArgomento(${MAN.s.argomenti.indexOf(a)})"><span>${esc(a.titolo)}</span><small>P. ${Math.max(1, stampata(a.da))}</small></div>`).join('') : ''}</div>`;
+    }).join('');
+    html += `<div class="azioni"><button class="btn pieno" onclick="scaricaManuale()">⬇️ Salva il manuale nel telefono (per usarlo senza internet)</button></div>`;
+  } else html += risultatiManuale(q);
+  $('#vista').innerHTML = html;
+  const i = $('#cercaMan2');
+  i.oninput = () => { clearTimeout(i._t); i._t = setTimeout(() => { MAN.q = i.value; const pos = i.selectionStart; vistaManuale().then(() => { const n = $('#cercaMan2'); n.focus(); n.setSelectionRange(pos, pos); }); }, 250); };
+}
+window.MAN = MAN; window.vistaManuale = vistaManuale;
+window.cercaManuale = q => { MAN.q = q; vistaManuale(); };
+function risultatiManuale(q) {
+  const parole = normal(q).split(/\s+/).filter(Boolean);
+  const ok = s => { const n = normal(s); return parole.every(w => n.includes(w)); };
+  let html = '';
+  // 1. argomenti e sottosezioni
+  const arg = [];
+  MAN.s.argomenti.forEach((a, i) => {
+    if (ok(a.titolo)) arg.push({ i, t: a.titolo, p: a.da, cap: a.cap });
+    a.sub.forEach(([s, p]) => { if (ok(s)) arg.push({ i, t: s, p, cap: a.titolo }); });
+  });
+  if (arg.length) html += `<div class="sezione">Argomenti (${arg.length})</div>` + arg.slice(0, 25).map(r =>
+    `<div class="arg card" style="margin-bottom:6px" onclick="apriArgomento(${r.i},${r.p})"><span><b>${esc(r.t)}</b><br><small style="color:var(--grigio)">${esc(r.cap)}</small></span><small>P. ${Math.max(1, stampata(r.p))}</small></div>`).join('');
+  // 2. indice analitico del manuale
+  const idx = MAN.s.indice.filter(v => ok(v.voce));
+  if (idx.length) html += `<div class="sezione">Indice del manuale (${idx.length})</div><div class="card" style="padding:4px 12px">` + idx.slice(0, 30).map(v =>
+    `<div class="riga"><span>${esc(v.voce)}</span><span>${v.pag.map(n => `<button class="btn piccolo" onclick="apriPagina(${pdfDa(n)})">P. ${n}</button>`).join(' ')}</span></div>`).join('') + '</div>';
+  // 3. testo delle pagine
+  if (!MAN.testo) html += '<div class="vuoto">Ricerca nel testo in caricamento…</div>';
+  else {
+    const pag = [];
+    MAN.testo.forEach((t, i) => { if (i < 369 && parole.every(w => t.includes(w))) pag.push(i + 1); });
+    html += `<div class="sezione">Pagine che contengono "${esc(q)}" (${pag.length})</div>` + pag.slice(0, 40).map(p => {
+      const orig = MAN.testoOrig[p - 1], pos = MAN.testo[p - 1].indexOf(parole[0]);
+      let sn = orig.slice(Math.max(0, pos - 60), pos + 110);
+      sn = esc(sn); parole.forEach(w => { sn = sn.replace(new RegExp('(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi'), '<mark>$1</mark>'); });
+      const a = argomentoDi(p);
+      return `<div class="man" style="border-left-color:#999" onclick="apriPagina(${p})"><div class="testa"><b>${a ? esc(a.titolo) : ''}</b><small>P. ${Math.max(1, stampata(p))}</small></div><small>…${sn}…</small></div>`;
+    }).join('') || '<div class="vuoto">Nessuna pagina trovata</div>';
+  }
+  return html;
+}
+window.apriPagina = p => { const a = argomentoDi(p); apriArgomento(MAN.s.argomenti.indexOf(a), p); };
+window.apriArgomento = async (i, pagina) => {
+  await caricaManuale();
+  const a = MAN.s.argomenti[i], prec = MAN.s.argomenti[i - 1], succ = MAN.s.argomenti[i + 1];
+  let pagine = ''; for (let p = a.da; p <= a.a; p++) pagine += htmlPagina(p);
+  apriFoglio(a.titolo, `
+    <small style="color:var(--grigio)">${esc(a.cap)} · P. ${Math.max(1, stampata(a.da))}${a.a > a.da ? '–' + stampata(a.a) : ''} · tocca una pagina per ingrandirla</small>
+    ${a.sub.length ? `<div class="chips" style="margin-top:8px;flex-wrap:wrap">${a.sub.map(([s, p]) => `<span class="chip" onclick="document.getElementById('pag${p}').scrollIntoView({behavior:'smooth'})">${esc(s)}</span>`).join('')}</div>` : ''}
+    <div style="margin-top:8px">${pagine}</div>
+    <div class="azioni" style="justify-content:space-between">${prec ? `<button class="btn piccolo" onclick="apriArgomento(${i - 1})">◀ ${esc(prec.titolo.slice(0, 22))}</button>` : '<span></span>'}${succ ? `<button class="btn piccolo" onclick="apriArgomento(${i + 1})">${esc(succ.titolo.slice(0, 22))} ▶</button>` : ''}</div>`);
+  if (pagina && pagina !== a.da) setTimeout(() => { const el = document.getElementById('pag' + pagina); if (el) el.scrollIntoView(); }, 50);
+};
+window.zoomPagina = p => {
+  const d = document.createElement('div'); d.className = 'visore zoom';
+  d.innerHTML = `<div class="zoom-box">${htmlPagina(p).replace(/onclick="[^"]*"/, '')}</div><button>✕</button><div class="zoom-nav"><span onclick="event.stopPropagation();this.closest('.visore').remove();zoomPagina(${p - 1})">◀</span><span>P. ${stampata(p)}</span><span onclick="event.stopPropagation();this.closest('.visore').remove();zoomPagina(${p + 1})">▶</span></div>`;
+  d.querySelector('button').onclick = () => d.remove();
+  document.body.appendChild(d);
+};
+window.scaricaManuale = async () => {
+  try {
+    const c = await caches.open(CACHE_MAN);
+    const n = Math.ceil(MAN.s.pagine / PER_STRISCIA);
+    const files = ['manuale/struttura.json', 'manuale/testo.json', ...Array.from({ length: n }, (_, k) => `manuale/s${String(k + 1).padStart(2, '0')}.jpg`)];
+    for (let k = 0; k < files.length; k++) { avviso(`Salvataggio manuale ${k + 1}/${files.length}…`); if (!(await c.match(files[k]))) await c.add(files[k]); }
+    avviso('✓ Manuale salvato: funziona anche senza internet');
+  } catch (e) { avviso('Salvataggio non riuscito: riprova con internet'); }
+};
+
+window.manualeSu = async t => { await caricaManuale(); const i = MAN.s.argomenti.findIndex(a => a.titolo.startsWith(t)); vaiA('manuale'); if (i >= 0) apriArgomento(i); };
 // ---------- impostazioni ----------
 $('#btnMenu').onclick = async () => {
   let spazio = '';

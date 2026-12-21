@@ -96,3 +96,17 @@ nav button span svg{display:block;width:24px;height:24px;margin:1px 0}
 nav button span .ico-casco{width:26px;height:26px;display:block}
 .meta .mini .ico-casco{width:36px;height:36px;color:#1d1d1f}
 .sezione .ico-casco{color:#1d1d1f}
+nav button{font-size:11px}
+.cap-testa{display:flex;justify-content:space-between;align-items:center;padding:14px;cursor:pointer}
+.cap-testa span{color:var(--grigio);font-size:13px}
+.arg{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 14px;border-top:1px solid var(--linea);cursor:pointer}
+.arg small{color:var(--grigio);white-space:nowrap}
+.pag{width:100%;aspect-ratio:920/659;background-repeat:no-repeat;background-color:#fff;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.pag-num{text-align:right;font-size:11px;color:var(--grigio);margin:2px 4px 12px}
+mark{background:#ffe08a;padding:0 1px}
+.visore.zoom{background:#111;flex-direction:column;overflow:auto;touch-action:pinch-zoom pan-x pan-y}
+.zoom-box{width:100%}
+.zoom-box .pag{border-radius:0}
+.zoom-box .pag-num{display:none}
+.zoom-nav{position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;display:flex;justify-content:center;gap:30px;color:#fff;font-size:18px}
+.zoom-nav span{padding:8px 14px;background:rgba(255,255,255,.15);border-radius:20px}
