@@ -198,12 +198,12 @@ $('#btnVuota').onclick = async () => {
 };
 function mostraApp() {
   $('#login').classList.add('nascosto'); $('#app').classList.remove('nascosto'); disegna(); aggiornaBarraCopia();
-  if (location.search.includes('salva=1')) { history.replaceState(null, '', location.pathname); if (S.modifiche) apriFoglio('Salva la copia', `<p>Hai <b>${S.modifiche}</b> modifiche non salvate.</p><button class="btn primario pieno" onclick="chiudiFoglio();esporta()">💾 Salva su Drive</button>`); }
+  if (location.search.includes('salva=1')) { history.replaceState(null, '', location.pathname); if (S.modifiche) apriFoglio('Salva la copia', `<p>Hai <b>${S.modifiche}</b> modifiche non salvate.</p><button class="btn primario pieno" onclick="chiudiFoglio();esporta()">💾 Salva su OneDrive</button>`); }
 }
 
 // importa: dati iniziali (dal file Excel) oppure una copia di sicurezza completa
 async function importa(iniziale) {
-  const [f] = await scegliFile('.json,application/json'); if (!f) return;
+  const [f] = await scegliFile('.json,.txt,application/json,text/plain'); if (!f) return;
   try {
     const j = JSON.parse(await f.text());
     const dati = j.dati || j;
@@ -229,23 +229,33 @@ async function preparaCopia() {
     const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(f.blob); });
     file[k] = { tipo: f.tipo, nome: f.nome, data };
   }
-  const ora = new Date(), nome = `AfricaTwin_backup_${oggi()}_${String(ora.getHours()).padStart(2, '0')}${String(ora.getMinutes()).padStart(2, '0')}.json`;
+  const ora = new Date(), nome = `AfricaTwin_backup_${oggi()}_${String(ora.getHours()).padStart(2, '0')}${String(ora.getMinutes()).padStart(2, '0')}.txt`;
   const dati = { ...S, modifiche: 0 };
-  return new File([JSON.stringify({ versione: 1, creato: ora.toISOString(), dati, file })], nome, { type: 'application/json' });
+  return new File([JSON.stringify({ versione: 1, creato: ora.toISOString(), dati, file })], nome, { type: 'text/plain' });
 }
-async function copiaSalvata() { S.ultimoBackup = oggi(); S.modifiche = 0; await salvaDb(); aggiornaBarraCopia(); avviso('✓ Copia salvata'); }
-// "Salva su Drive": apre la condivisione del telefono, dove scegli Drive (Android lo ricorda in cima)
+async function copiaSalvata(msg) { S.ultimoBackup = oggi(); S.modifiche = 0; copiaPronta = null; await salvaDb(); aggiornaBarraCopia(); avviso(msg || '✓ Copia salvata'); }
+// copia preparata in anticipo dopo ogni modifica, così al tocco l'elenco di condivisione si apre subito
+let copiaPronta = null, copiaVer = -1, timerCopia = null;
+function preparaInAnticipo() {
+  clearTimeout(timerCopia);
+  timerCopia = setTimeout(async () => { const v = S.modifiche; const f = await preparaCopia(); if (S.modifiche === v) { copiaPronta = f; copiaVer = v; } }, 800);
+}
+function scaricaCopia(fl) { const a = document.createElement('a'); a.href = URL.createObjectURL(fl); a.download = fl.name; document.body.appendChild(a); a.click(); a.remove(); }
+// "Salva su OneDrive": apre la condivisione del telefono, dove scegli OneDrive (o Drive)
 async function esporta() {
-  avviso('Preparo la copia…');
-  const fl = await preparaCopia();
+  const pronta = copiaPronta && copiaVer === S.modifiche;
+  const fl = pronta ? copiaPronta : (avviso('Preparo la copia…'), await preparaCopia());
   const puoCondividere = navigator.canShare && navigator.canShare({ files: [fl] }) && /Android|iPhone|iPad/i.test(navigator.userAgent);
-  if (!puoCondividere) { const a = document.createElement('a'); a.href = URL.createObjectURL(fl); a.download = fl.name; a.click(); return copiaSalvata(); }
-  try { await navigator.share({ files: [fl], title: fl.name }); return copiaSalvata(); }
+  if (!puoCondividere) { scaricaCopia(fl); return copiaSalvata('Copia salvata in Download'); }
+  try { await navigator.share({ files: [fl] }); return copiaSalvata(); }
   catch (e) {
     if (e.name === 'AbortError') return avviso('Copia non salvata');
-    // la preparazione è durata troppo (tante foto): serve un secondo tocco
-    apriFoglio('Copia pronta', `<p>La copia (${(fl.size / 1048576).toFixed(1)} MB) è pronta.</p><button class="btn primario pieno" id="btnCondividi">💾 Salva su Drive</button><div class="nota">Nell'elenco che si apre scegli <b>Drive</b> → <b>Salva</b>.</div>`);
-    $('#btnCondividi').onclick = async () => { try { await navigator.share({ files: [fl], title: fl.name }); chiudiFoglio(); copiaSalvata(); } catch (e2) { if (e2.name !== 'AbortError') avviso('Errore: ' + e2.message); } };
+    // se era servito troppo tempo per prepararla serve un secondo tocco
+    apriFoglio('Copia pronta', `<p>La copia (${(fl.size / 1048576).toFixed(1)} MB) è pronta.</p><button class="btn primario pieno" id="btnCondividi">💾 Salva su OneDrive</button>
+      <div class="nota">Si apre l'elenco di condivisione: scegli <b>OneDrive</b> (icona nuvola blu) → scegli la cartella → <b>Carica</b>.</div>
+      <button class="btn pieno" style="margin-top:10px" id="btnScarica">⬇️ Salva invece nella cartella Download</button>`);
+    $('#btnCondividi').onclick = async () => { try { await navigator.share({ files: [fl] }); chiudiFoglio(); copiaSalvata(); } catch (e2) { if (e2.name === 'AbortError') return; scaricaCopia(fl); chiudiFoglio(); copiaSalvata('Copia salvata in Download: caricala su OneDrive'); } };
+    $('#btnScarica').onclick = () => { scaricaCopia(fl); chiudiFoglio(); copiaSalvata('Copia salvata in Download'); };
   }
 }
 // barra in basso: compare solo quando hai inserito o modificato qualcosa dopo l'ultima copia
@@ -253,8 +263,9 @@ function aggiornaBarraCopia() {
   const b = $('#barraCopia'); if (!b || !S) return;
   const n = S.modifiche || 0;
   b.classList.toggle('nascosto', !n);
+  if (n && copiaVer !== n) preparaInAnticipo();
   if (n) $('#barraTesto').textContent = n === 1 ? '1 modifica non salvata' : n + ' modifiche non salvate';
-  $('#btnAvviso').classList.toggle('nascosto', !('Notification' in window) || Notification.permission !== 'default');
+  $('#btnAvviso').classList.toggle('nascosto', !('Notification' in window) || Notification.permission === 'granted');
 }
 window.aggiornaBarraCopia = aggiornaBarraCopia;
 $('#btnSalvaDrive').onclick = () => esporta();
@@ -263,7 +274,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'hidden' || !S || !S.modifiche) return;
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const reg = await navigator.serviceWorker.getRegistration();
-  if (reg) reg.showNotification('Africa Twin – salva la copia', { body: `Hai ${S.modifiche} ${S.modifiche === 1 ? 'modifica' : 'modifiche'} non salvate. Tocca per salvarle su Drive.`, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'copia', renotify: true, data: { url: './?salva=1' } });
+  if (reg) reg.showNotification('Africa Twin – salva la copia', { body: `Hai ${S.modifiche} ${S.modifiche === 1 ? 'modifica' : 'modifiche'} non salvate. Tocca per salvarle su OneDrive.`, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'copia', renotify: true, data: { url: './?salva=1' } });
 });
 // al ritorno nell'app la notifica non serve più
 document.addEventListener('visibilitychange', async () => {
@@ -273,8 +284,14 @@ document.addEventListener('visibilitychange', async () => {
 });
 window.attivaAvviso = async () => {
   if (!('Notification' in window)) return avviso('Questo telefono non supporta gli avvisi');
-  const p = await Notification.requestPermission();
-  avviso(p === 'granted' ? '🔔 Avviso attivato' : 'Avviso non autorizzato'); aggiornaBarraCopia(); if ($('#foglio') && !$('#foglio').classList.contains('nascosto')) $('#btnMenu').click();
+  let p = Notification.permission;
+  if (p === 'default') { try { p = await Notification.requestPermission(); } catch { p = Notification.permission; } }
+  if (p === 'granted') { avviso('🔔 Avviso attivato'); aggiornaBarraCopia(); if (!$('#foglio').classList.contains('nascosto')) $('#btnMenu').click(); return; }
+  // il telefono ha bloccato le notifiche: vanno sbloccate dalle impostazioni
+  apriFoglio('Attiva le notifiche', `<p>Il telefono ha <b>bloccato</b> le notifiche per questa app, quindi vanno attivate a mano (una volta sola):</p>
+    <div class="card"><b>1.</b> Esci dall'app e <b>tieni premuta l'icona Africa Twin</b> → tocca <b>ⓘ Informazioni app</b>.<br><b>2.</b> Tocca <b>Notifiche</b> → attiva <b>Mostra notifiche</b>.<br><b>3.</b> Riapri l'app: in ⚙️ l'avviso risulterà <b>attivo</b>.</div>
+    <div class="nota">Se non trovi la voce: apri <b>Chrome</b> → ⋮ → <b>Impostazioni</b> → <b>Impostazioni sito</b> → <b>Notifiche</b> → <b>cesare-wise.github.io</b> → <b>Consenti</b>.</div>
+    <div class="nota">Anche senza notifiche la barra <b>"Salva su OneDrive"</b> continua a ricordarti di salvare.</div>`);
 };
 window.esporta = esporta;
 
@@ -658,7 +675,7 @@ window.revisioneFatta = async id => {
 };
 window.eliminaEquip = async id => { if (!confirm('Eliminare questo elemento e le sue foto?')) return; await chiama('DELETE', '/api/equip/' + id); chiudiFoglio(); disegna(); };
 window.importaEquip = async () => {
-  const [f] = await scegliFile('.json,application/json'); if (!f) return;
+  const [f] = await scegliFile('.json,.txt,application/json,text/plain'); if (!f) return;
   try {
     const j = JSON.parse(await f.text()); const l = j.equip || (j.dati && j.dati.equip);
     if (!Array.isArray(l)) throw new Error('File non valido');
@@ -778,9 +795,9 @@ $('#btnMenu').onclick = async () => {
   if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); spazio = `Spazio usato: ${(e.usage / 1048576).toFixed(1)} MB`; }
   apriFoglio('Impostazioni', `
   <div class="card"><h3>Copia di sicurezza</h3>
-  <small>Tutto (dati, foto e PDF) è salvato <b>solo in questo telefono</b>. Fai ogni tanto una copia e conservala su Google Drive, sulla mail o sul PC: se cambi o perdi il telefono, la reimporti e ritrovi tutto.<br>
+  <small>Tutto (dati, foto e PDF) è salvato <b>solo in questo telefono</b>. Fai ogni tanto una copia e conservala su OneDrive, sulla mail o sul PC: se cambi o perdi il telefono, la reimporti e ritrovi tutto.<br>
   ${S.ultimoBackup ? 'Ultima copia: ' + dataF(S.ultimoBackup) : '<b style="color:var(--rosso)">Nessuna copia fatta finora</b>'} · ${spazio}</small>
-  <div class="azioni"><button class="btn primario" onclick="esporta()">💾 Salva su Drive</button><button class="btn" onclick="importa(false)">⬆️ Ripristina copia</button></div>
+  <div class="azioni"><button class="btn primario" onclick="esporta()">💾 Salva su OneDrive</button><button class="btn" onclick="importa(false)">⬆️ Ripristina copia</button></div>
   <div class="riga" style="margin-top:10px"><div><b>Avviso a fine sessione</b><small>Quando chiudi l'app dopo aver inserito dati, ti arriva una notifica per salvare la copia.</small></div>${'Notification' in window && Notification.permission === 'granted' ? '<span class="badge">attivo</span>' : '<button class="btn piccolo primario" onclick="attivaAvviso()">🔔 Attiva</button>'}</div></div>
   <div class="card"><h3>Installa sul telefono</h3><small><b>Android (Chrome):</b> menu ⋮ → "Installa app" / "Aggiungi a schermata Home".<br><b>iPhone (Safari):</b> Condividi → "Aggiungi alla schermata Home".</small></div>`);
 };

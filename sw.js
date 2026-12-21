@@ -1,5 +1,5 @@
 // Service worker: l'app funziona anche senza internet (i dati sono nel telefono)
-const V = 'africatwin-tel-v10';
+const V = 'africatwin-tel-v12';
 const MANUALE = 'africatwin-manuale-1';
 const BASE = ['./', './index.html', './stile.css', './app.js', './icon-192.png', './icon-512.png', './manifest.webmanifest', './sfondo.jpg', './logo-honda.png', './logo-africatwin.png', './casco.png', './ico-giacca.png', './ico-pantaloni.png', './ico-guanti.png', './ico-stivali.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(V).then(c => c.addAll(BASE.map(u => new Request(u, { cache: 'reload' }))))); });
