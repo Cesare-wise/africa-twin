@@ -110,3 +110,6 @@ mark{background:#ffe08a;padding:0 1px}
 .zoom-box .pag-num{display:none}
 .zoom-nav{position:absolute;bottom:calc(20px + env(safe-area-inset-bottom));left:0;right:0;display:flex;justify-content:center;gap:30px;color:#fff;font-size:18px}
 .zoom-nav span{padding:8px 14px;background:rgba(255,255,255,.15);border-radius:20px}
+.ico-m{display:inline-block;width:1.2em;height:1.2em;vertical-align:-0.25em;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+.meta .mini .ico-m{width:40px;height:40px;color:#1d1d1f}
+.sezione .ico-m{color:#1d1d1f}

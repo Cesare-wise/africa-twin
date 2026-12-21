@@ -9,8 +9,13 @@ const URLS = {};         // id file -> indirizzo locale
 
 // ---------- utilità ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const euro = n => n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
-const kmF = n => n === null || n === undefined || n === '' ? '' : Number(n).toLocaleString('it-IT') + ' km';
+// numeri all'italiana con il punto delle migliaia sempre presente (es. 4.168,57)
+function numIt(n, dec = 0) {
+  const neg = n < 0, [i, d] = Math.abs(Number(n)).toFixed(dec).split('.');
+  return (neg ? '−' : '') + i.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (d ? ',' + d : '');
+}
+const euro = n => n === null || n === undefined || n === '' ? '' : numIt(n, 2) + ' €';
+const kmF = n => n === null || n === undefined || n === '' ? '' : numIt(n) + ' km';
 const dataF = d => d ? new Date(d + 'T12:00').toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
 const oggi = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const giorniA = d => d ? Math.round((new Date(d + 'T12:00') - new Date(oggi() + 'T12:00')) / 864e5) : null;
@@ -262,7 +267,7 @@ function badgeData(d) {
 function vistaHome() {
   const m = S.moto, km = kmAttuali(), u = [...S.manutenzioni].sort(ordineManReale)[0];
   const mancanoKm = m.prossimaKm ? m.prossimaKm - km : null;
-  const bk = mancanoKm === null ? '' : mancanoKm < 0 ? `<span class="badge rosso">superati di ${(-mancanoKm).toLocaleString('it-IT')} km</span>` : mancanoKm <= 1000 ? `<span class="badge giallo">mancano ${mancanoKm.toLocaleString('it-IT')} km</span>` : `<span class="badge">mancano ${mancanoKm.toLocaleString('it-IT')} km</span>`;
+  const bk = mancanoKm === null ? '' : mancanoKm < 0 ? `<span class="badge rosso">superati di ${numIt((-mancanoKm))} km</span>` : mancanoKm <= 1000 ? `<span class="badge giallo">mancano ${numIt(mancanoKm)} km</span>` : `<span class="badge">mancano ${numIt(mancanoKm)} km</span>`;
   const ultimoKm = S.kmStorico[S.kmStorico.length - 1];
   const doc = (tipo, nome) => {
     const d = S.documenti[tipo];
@@ -277,7 +282,7 @@ function vistaHome() {
     <div class="hero-testo"><div class="modello">${esc(m.modello)}</div><div class="sotto">${esc(m.colore)} · ${m.cilindrata || ''} cc · ${esc(m.targa)}</div>
     <div class="azioni"><button class="btn piccolo" onclick="fotoMoto()">📷 ${m.foto ? 'Cambia sfondo' : 'Usa una tua foto'}</button>${m.foto ? '<button class="btn piccolo" onclick="togliFotoMoto()">Sfondo originale</button>' : ''}</div></div></div>
 
-  <div class="card km"><div><small>KM ATTUALI</small><span class="valore">${km.toLocaleString('it-IT')}</span>
+  <div class="card km"><div><small>KM ATTUALI</small><span class="valore">${numIt(km)}</span>
     <small>aggiornati il ${dataF(ultimoKm.data)}</small></div>
     <button class="btn primario" onclick="formKm()">Aggiorna km</button></div>
 
@@ -387,7 +392,7 @@ function vistaMete() {
     html += `<div class="sezione">${esc(c)} (${l.length})</div>` + l.map(m => `
       <div class="meta" onclick="apriMeta(${m.id})">
         <div class="mini">${m.foto.length ? `<img src="${fileUrl(m.foto[0])}" loading="lazy" alt="">` : (c === 'Gallerie' ? '🚇' : c === 'Strade suggestive' ? '🛣️' : '⛰️')}</div>
-        <div class="info"><b>${esc(m.nome)}</b><small>${m.altezza ? m.altezza.toLocaleString('it-IT') + ' m' : ''}${m.foto.length ? ' · 📷 ' + m.foto.length : ''}${m.data ? ' · ' + dataF(m.data) : ''}</small></div>
+        <div class="info"><b>${esc(m.nome)}</b><small>${m.altezza ? numIt(m.altezza) + ' m' : ''}${m.foto.length ? ' · 📷 ' + m.foto.length : ''}${m.data ? ' · ' + dataF(m.data) : ''}</small></div>
         <div class="spunta ${m.fatto ? 'si' : ''}" onclick="event.stopPropagation();spunta(${m.id})">${m.fatto ? '✓' : ''}</div>
       </div>`).join('');
   }
@@ -404,7 +409,7 @@ window.spunta = async id => {
 window.apriMeta = id => {
   const m = S.mete.find(x => x.id === id);
   apriFoglio(m.nome, `
-    <div class="card"><div class="riga" style="padding:0"><div><b>${esc(m.categoria)}</b><small>${m.altezza ? m.altezza.toLocaleString('it-IT') + ' m s.l.m.' : ''}</small></div>
+    <div class="card"><div class="riga" style="padding:0"><div><b>${esc(m.categoria)}</b><small>${m.altezza ? numIt(m.altezza) + ' m s.l.m.' : ''}</small></div>
       <button class="btn ${m.fatto ? 'primario' : ''}" onclick="spunta(${m.id}).then(()=>apriMeta(${m.id}))">${m.fatto ? '✓ Fatta' : 'Segna come fatta'}</button></div>
       ${m.data ? `<small style="color:var(--grigio)">Fatta il ${dataF(m.data)}</small>` : ''}</div>
     <div class="card"><h3>Foto (${m.foto.length}) <button class="btn piccolo primario" onclick="aggiungiFoto(${m.id})">📷 Aggiungi</button></h3>
@@ -527,7 +532,7 @@ window.eliminaMan = async id => { if (!confirm('Eliminare questa manutenzione?')
 
 // ---------- EQUIPAGGIAMENTO (abbigliamento, airbag, caschi, accessori) ----------
 const CAT_EQ = ['Airbag', 'Caschi', 'Giacche', 'Pantaloni', 'Guanti', 'Stivali', 'Protezioni', 'Altro abbigliamento', 'Interfono e elettronica', 'Accessori moto'];
-const ICO_EQ = { 'Airbag': '🦺', 'Caschi': '<i class="ico-casco"></i>', 'Giacche': '🧥', 'Pantaloni': '👖', 'Guanti': '🧤', 'Stivali': '🥾', 'Protezioni': '🛡️', 'Altro abbigliamento': '👕', 'Interfono e elettronica': '🎧', 'Accessori moto': '🧰' };
+const ICO_EQ = { 'Airbag': '🦺', 'Caschi': '<i class="ico-casco"></i>', 'Giacche': '<i class="ico-m" style="--ico:url(ico-giacca.png)"></i>', 'Pantaloni': '<i class="ico-m" style="--ico:url(ico-pantaloni.png)"></i>', 'Guanti': '<i class="ico-m" style="--ico:url(ico-guanti.png)"></i>', 'Stivali': '<i class="ico-m" style="--ico:url(ico-stivali.png)"></i>', 'Protezioni': '🛡️', 'Altro abbigliamento': '👕', 'Interfono e elettronica': '🎧', 'Accessori moto': '🧰' };
 const filtroEq = { testo: '', gruppo: 'Tutto' };
 const isAccessorio = e => e.categoria === 'Accessori moto' || e.categoria === 'Interfono e elettronica';
 function categorieEq() { return [...new Set([...CAT_EQ, ...S.equip.map(e => e.categoria)])]; }
