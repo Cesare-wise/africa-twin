@@ -42,6 +42,7 @@ function usati() {
   Object.values(S.documenti).forEach(d => d && d.file && u.add(d.file));
   S.mete.forEach(m => m.foto.forEach(f => u.add(f)));
   S.manutenzioni.forEach(m => (m.allegati || []).forEach(a => u.add(a.file)));
+  (S.equip || []).forEach(e => (e.foto || []).forEach(f => u.add(f)));
   return u;
 }
 async function pulisciFile() {
@@ -57,6 +58,16 @@ function pulisciMan(b) {
     ricambi: (b.ricambi || []).map(r => ({ codice: txt(r.codice), descrizione: txt(r.descrizione), qta: num(r.qta), prezzo: num(r.prezzo), presso: txt(r.presso) })).filter(r => r.descrizione || r.codice),
     allegati: (b.allegati || []).map(a => ({ file: a.file, nome: a.nome })) };
 }
+function pulisciEquip(b, vecchio = {}) {
+  const o = {};
+  ['nome', 'categoria', 'chi', 'fornitore', 'taglia', 'seriale', 'note'].forEach(k => { if (k in b) o[k] = txt(b[k], k === 'note' ? 3000 : 150); });
+  ['dataAcquisto', 'ultimaRevisione', 'scadenza'].forEach(k => { if (k in b) o[k] = dataOk(b[k]); });
+  if ('prezzo' in b) o.prezzo = num(b.prezzo);
+  if ('foto' in b) o.foto = b.foto;
+  if ('nome' in o && !o.nome) o.nome = vecchio.nome || 'Senza nome';
+  return o;
+}
+function migra() { S.equip = S.equip || []; if ((S.prossimoId || 0) < 3000) S.prossimoId = 3000; }
 function aggiornaKm(km, giorno, nota) {
   if (km && km > S.kmStorico.reduce((m, k) => Math.max(m, k.km), 0)) S.kmStorico.push({ data: giorno || oggi(), km, nota });
 }
@@ -87,6 +98,12 @@ async function chiama(metodo, url, b = {}) {
       if ('data' in b) x.data = dataOk(b.data); if ('note' in b) x.note = txt(b.note, 2000); if ('foto' in b) x.foto = b.foto;
       r = x;
     }
+  } else if (p === '/api/equip') {
+    r = { id: nuovoId(), foto: [], ...pulisciEquip(b) }; S.equip.push(r);
+  } else if ((mm = p.match(/^\/api\/equip\/(\d+)$/))) {
+    const i = S.equip.findIndex(z => z.id === Number(mm[1]));
+    if (metodo === 'DELETE') S.equip.splice(i, 1);
+    else { r = S.equip[i] = { ...S.equip[i], ...pulisciEquip(b, S.equip[i]) }; }
   } else if (p === '/api/manutenzioni') {
     r = { id: nuovoId(), ...pulisciMan(b) }; S.manutenzioni.push(r); aggiornaKm(r.km, r.data, r.titolo);
   } else if ((mm = p.match(/^\/api\/manutenzioni\/(\d+)$/))) {
@@ -154,7 +171,7 @@ async function avvio() {
   await apriIDB();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   S = await idb('kv', 'readonly', s => s.get('db'));
-  if (S) { await caricaUrlFile(); return mostraApp(); }
+  if (S) { migra(); await caricaUrlFile(); return mostraApp(); }
   $('#login').classList.remove('nascosto');
 }
 $('#btnImportaIniziali').onclick = () => importa(true);
@@ -180,6 +197,7 @@ async function importa(iniziale) {
       await idb('file', 'readwrite', s => s.put({ blob, tipo: x.tipo, nome: x.nome }, id));
     }
     dati.prossimoId = dati.prossimoId || 1000; dati.documenti = dati.documenti || { libretto: null, assicurazione: null }; dati.durate = dati.durate || [];
+    S = dati; migra();
     S = dati; await salvaDb(); await caricaUrlFile(); chiudiFoglio(); mostraApp(); avviso('Dati importati');
   } catch (e) { avviso('Impossibile importare: ' + e.message); }
 }
@@ -209,8 +227,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
 });
 function disegna() {
   if (!S) return;
-  $('#titolo').textContent = { home: 'Africa Twin', mete: 'Mete', man: 'Manutenzione' }[tab];
-  ({ home: vistaHome, mete: vistaMete, man: vistaMan })[tab]();
+  $('#titolo').textContent = { home: 'Africa Twin', mete: 'Mete', man: 'Manutenzione', equip: 'Equipaggiamento' }[tab];
+  ({ home: vistaHome, mete: vistaMete, man: vistaMan, equip: vistaEquip })[tab]();
 }
 
 // ---------- calcoli ----------
@@ -266,6 +284,7 @@ function vistaHome() {
     <div class="riga"><div><b>Bollo</b><small>${dataF(m.scadBollo) || '—'}</small></div>${badgeData(m.scadBollo)}</div>
     <div class="riga"><div><b>Assicurazione</b><small>${dataF(m.scadAssicurazione) || '—'} ${m.compagnia ? '· ' + esc(m.compagnia) : ''}</small></div>${badgeData(m.scadAssicurazione)}</div>
     <div class="riga"><div><b>Revisione</b><small>${dataF(m.scadRevisione) || '—'}</small></div>${badgeData(m.scadRevisione)}</div>
+    ${S.equip.filter(e => e.scadenza).sort((a, b) => a.scadenza.localeCompare(b.scadenza)).map(e => `<div class="riga" onclick="vaiA('equip');apriEquip(${e.id})"><div><b>${ICO_EQ[e.categoria] || ''} ${esc(e.nome)}</b><small>${e.categoria === 'Airbag' ? 'Revisione ' : 'Scadenza '}${dataF(e.scadenza)}</small></div>${badgeData(e.scadenza)}</div>`).join('')}
   </div>
 
   <div class="card"><h3>Manutenzione</h3>
@@ -493,6 +512,104 @@ window.salvaMan = async id => {
   } catch (e) { avviso(e.message); }
 };
 window.eliminaMan = async id => { if (!confirm('Eliminare questa manutenzione?')) return; await chiama('DELETE', '/api/manutenzioni/' + id); aperta = null; await ricarica(); };
+
+
+// ---------- EQUIPAGGIAMENTO (abbigliamento, airbag, caschi, accessori) ----------
+const CAT_EQ = ['Airbag', 'Caschi', 'Giacche', 'Pantaloni', 'Guanti', 'Stivali', 'Protezioni', 'Altro abbigliamento', 'Interfono e elettronica', 'Accessori moto'];
+const ICO_EQ = { 'Airbag': '🦺', 'Caschi': '<i class="ico-casco"></i>', 'Giacche': '🧥', 'Pantaloni': '👖', 'Guanti': '🧤', 'Stivali': '🥾', 'Protezioni': '🛡️', 'Altro abbigliamento': '👕', 'Interfono e elettronica': '🎧', 'Accessori moto': '🧰' };
+const filtroEq = { testo: '', gruppo: 'Tutto' };
+const isAccessorio = e => e.categoria === 'Accessori moto' || e.categoria === 'Interfono e elettronica';
+function categorieEq() { return [...new Set([...CAT_EQ, ...S.equip.map(e => e.categoria)])]; }
+function vistaEquip() {
+  const t = filtroEq.testo.toLowerCase();
+  const totAbb = S.equip.filter(e => !isAccessorio(e)).reduce((s, e) => s + (e.prezzo || 0), 0);
+  const totAcc = S.equip.filter(isAccessorio).reduce((s, e) => s + (e.prezzo || 0), 0);
+  const lista = S.equip.filter(e => (filtroEq.gruppo === 'Tutto' || (filtroEq.gruppo === 'Abbigliamento' ? !isAccessorio(e) : filtroEq.gruppo === 'Accessori' ? isAccessorio(e) : e.categoria === filtroEq.gruppo)) &&
+    (!t || [e.nome, e.fornitore, e.chi, e.note, e.categoria].join(' ').toLowerCase().includes(t)));
+  let html = `<div class="totali"><div class="card"><b>${euro(totAbb)}</b><small>abbigliamento</small></div><div class="card"><b>${euro(totAcc)}</b><small>accessori</small></div></div>
+    <button class="btn primario pieno" onclick="formEquip()" style="margin-bottom:12px">+ Aggiungi</button>
+    ${S.equip.length ? '' : `<div class="card">Nessun elemento. Puoi importare l'elenco del file Excel:<div class="azioni"><button class="btn" onclick="importaEquip()">📂 Importa AfricaTwin_equipaggiamento.json</button></div></div>`}
+    <input class="cerca" id="cercaEq" placeholder="🔍 Cerca (casco, Dainese, Sabry…)" value="${esc(filtroEq.testo)}">
+    <div class="chips">${['Tutto', 'Abbigliamento', 'Accessori', ...categorieEq().filter(c => S.equip.some(e => e.categoria === c))].map(c => `<span class="chip ${filtroEq.gruppo === c ? 'attivo' : ''}" onclick="filtroEq.gruppo='${esc(c)}';vistaEquip()">${ICO_EQ[c] || ''} ${esc(c)}</span>`).join('')}</div>`;
+  for (const c of categorieEq()) {
+    const l = lista.filter(e => e.categoria === c); if (!l.length) continue;
+    html += `<div class="sezione">${ICO_EQ[c] || '•'} ${esc(c)} (${l.length}) · ${euro(l.reduce((s, e) => s + (e.prezzo || 0), 0))}</div>` + l.map(e => `
+      <div class="meta" onclick="apriEquip(${e.id})">
+        <div class="mini">${e.foto.length ? `<img src="${fileUrl(e.foto[0])}" loading="lazy" alt="">` : (ICO_EQ[c] || '📦')}</div>
+        <div class="info"><b>${esc(e.nome)}</b><small>${[e.chi && e.chi !== 'Cesare' ? esc(e.chi) : '', esc(e.fornitore)].filter(Boolean).join(' · ')}</small>
+          ${e.scadenza ? `<div style="margin-top:3px">${badgeData(e.scadenza)}</div>` : (c === 'Airbag' || c === 'Caschi') && /scade/i.test(e.note) ? '<div style="margin-top:3px"><span class="badge grigio">scadenza da inserire</span></div>' : ''}</div>
+        <div class="prezzo" style="font-weight:800">${e.prezzo ? euro(e.prezzo) : ''}</div>
+      </div>`).join('');
+  }
+  if (!lista.length && S.equip.length) html += '<div class="vuoto">Nessun elemento trovato</div>';
+  $('#vista').innerHTML = html;
+  const i = $('#cercaEq'); i.oninput = () => { filtroEq.testo = i.value; const pos = i.selectionStart; vistaEquip(); const n = $('#cercaEq'); n.focus(); n.setSelectionRange(pos, pos); };
+}
+window.filtroEq = filtroEq; window.vistaEquip = vistaEquip;
+window.apriEquip = id => {
+  const e = S.equip.find(x => x.id === id);
+  const riga = (et, v) => v ? `<div class="riga"><small>${et}</small><b style="text-align:right">${v}</b></div>` : '';
+  const scadEt = e.categoria === 'Airbag' ? 'Prossima revisione' : 'Scadenza';
+  apriFoglio(e.nome, `
+    <div class="card">${riga('Categoria', (ICO_EQ[e.categoria] || '') + ' ' + esc(e.categoria))}${riga('Di', esc(e.chi))}${riga('Prezzo', euro(e.prezzo))}${riga('Acquistato presso', esc(e.fornitore))}
+      ${riga('Data acquisto', dataF(e.dataAcquisto))}${riga('Taglia', esc(e.taglia))}${riga('N° di serie', esc(e.seriale))}
+      ${riga('Ultima revisione', dataF(e.ultimaRevisione))}${e.scadenza ? `<div class="riga"><small>${scadEt}</small><div style="text-align:right"><b>${dataF(e.scadenza)}</b><br>${badgeData(e.scadenza)}</div></div>` : ''}</div>
+    <div class="card"><h3>Foto (${e.foto.length}) <button class="btn piccolo primario" onclick="fotoEquip(${e.id})">📷 Aggiungi</button></h3>
+      ${e.foto.length ? `<div class="galleria">${e.foto.map(f => `<div><img src="${fileUrl(f)}" onclick="visore('${fileUrl(f)}')" alt=""><button onclick="togliFotoEquip(${e.id},'${f}')">✕</button></div>`).join('')}</div>` : '<small style="color:var(--grigio)">Nessuna foto (anche dello scontrino o della garanzia).</small>'}</div>
+    ${e.note ? `<div class="card"><h3>Note</h3>${esc(e.note).replace(/\n/g, '<br>')}</div>` : ''}
+    ${e.categoria === 'Airbag' ? `<div class="azioni"><button class="btn primario" onclick="revisioneFatta(${e.id})">✓ Revisione fatta oggi</button></div>` : ''}
+    <div class="azioni"><button class="btn" onclick="formEquip(${e.id})">✏️ Modifica</button><button class="btn" onclick="formEquip(${e.id},true)">⧉ Duplica</button><button class="btn pericolo" onclick="eliminaEquip(${e.id})">Elimina</button></div>`);
+};
+window.formEquip = (id, duplica) => {
+  const e = id ? { ...S.equip.find(x => x.id === id) } : { nome: '', categoria: filtroEq.gruppo !== 'Tutto' && CAT_EQ.includes(filtroEq.gruppo) ? filtroEq.gruppo : 'Accessori moto', chi: 'Cesare', fornitore: '', prezzo: '', dataAcquisto: oggi(), taglia: '', seriale: '', ultimaRevisione: '', scadenza: '', note: '' };
+  if (duplica) { e.nome += ' (copia)'; }
+  const fornitori = [...new Set(S.equip.map(x => x.fornitore).filter(Boolean))].sort();
+  apriFoglio(id && !duplica ? 'Modifica' : 'Nuovo elemento', campo('qNome', 'Nome / modello', e.nome) +
+    `<label>Categoria</label><select id="qCat">${categorieEq().map(c => `<option ${c === e.categoria ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` +
+    `<div class="griglia"><div>${campo('qChi', 'Di chi', e.chi)}</div><div>${campo('qPrezzo', 'Prezzo (€)', e.prezzo, 'number')}</div></div>` +
+    campo('qForn', 'Acquistato presso', e.fornitore) + `<datalist id="dlForn">${fornitori.map(f => `<option value="${esc(f)}">`).join('')}</datalist>` +
+    `<div class="griglia"><div>${campo('qAcq', 'Data acquisto', e.dataAcquisto, 'date')}</div><div>${campo('qTaglia', 'Taglia', e.taglia)}</div></div>` +
+    campo('qSer', 'N° di serie', e.seriale) +
+    `<div class="griglia"><div>${campo('qRev', 'Ultima revisione', e.ultimaRevisione, 'date')}</div><div>${campo('qScad', 'Scadenza / prossima revisione', e.scadenza, 'date')}</div></div>` +
+    `<div class="nota">Airbag: metti la data della prossima revisione. Casco: la data di scadenza (di solito 5 anni dalla produzione). Compariranno nelle Scadenze della Home.</div>` +
+    `<label>Note</label><textarea id="qNote">${esc(e.note)}</textarea>` +
+    `<div class="azioni"><button class="btn primario pieno" onclick="salvaEquip(${id && !duplica ? id : 0})">Salva</button></div>`);
+  $('#qForn').setAttribute('list', 'dlForn');
+};
+window.salvaEquip = async id => {
+  const v = k => $('#' + k).value;
+  const b = { nome: v('qNome'), categoria: v('qCat'), chi: v('qChi'), prezzo: v('qPrezzo'), fornitore: v('qForn'), dataAcquisto: v('qAcq'), taglia: v('qTaglia'), seriale: v('qSer'), ultimaRevisione: v('qRev'), scadenza: v('qScad'), note: v('qNote') };
+  if (!b.nome.trim()) return avviso('Scrivi il nome');
+  try { const r = id ? await chiama('PUT', '/api/equip/' + id, b) : await chiama('POST', '/api/equip', b); disegna(); apriEquip(r.id); avviso('Salvato'); }
+  catch (err) { avviso(err.message); }
+};
+window.fotoEquip = async id => {
+  const files = await scegliFile('image/*', true); if (!files.length) return;
+  const e = S.equip.find(x => x.id === id), nuove = [];
+  try { for (let i = 0; i < files.length; i++) { avviso(`Caricamento foto ${i + 1} di ${files.length}…`); nuove.push((await carica(files[i])).id); }
+    await chiama('PUT', '/api/equip/' + id, { foto: [...e.foto, ...nuove] }); disegna(); apriEquip(id); avviso('Foto salvate'); }
+  catch (err) { avviso(err.message); }
+};
+window.togliFotoEquip = async (id, f) => {
+  if (!confirm('Eliminare questa foto?')) return;
+  const e = S.equip.find(x => x.id === id); await chiama('PUT', '/api/equip/' + id, { foto: e.foto.filter(x => x !== f) }); disegna(); apriEquip(id);
+};
+window.revisioneFatta = async id => {
+  const anni = prompt('Revisione fatta oggi. Tra quanti anni la prossima?', '2'); if (anni === null) return;
+  const d = new Date(); d.setFullYear(d.getFullYear() + (Number(anni) || 2));
+  await chiama('PUT', '/api/equip/' + id, { ultimaRevisione: oggi(), scadenza: d.toISOString().slice(0, 10) }); disegna(); apriEquip(id); avviso('Revisione registrata');
+};
+window.eliminaEquip = async id => { if (!confirm('Eliminare questo elemento e le sue foto?')) return; await chiama('DELETE', '/api/equip/' + id); chiudiFoglio(); disegna(); };
+window.importaEquip = async () => {
+  const [f] = await scegliFile('.json,application/json'); if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()); const l = j.equip || (j.dati && j.dati.equip);
+    if (!Array.isArray(l)) throw new Error('File non valido');
+    const nomi = new Set(S.equip.map(e => e.id)); let n = 0;
+    for (const e of l) if (!nomi.has(e.id)) { S.equip.push({ ...e, foto: [] }); n++; }
+    await salvaDb(); disegna(); avviso(`Importati ${n} elementi`);
+  } catch (err) { avviso('Impossibile importare: ' + err.message); }
+};
 
 // ---------- impostazioni ----------
 $('#btnMenu').onclick = async () => {

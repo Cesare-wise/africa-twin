@@ -89,3 +89,10 @@ label{display:block;font-size:13px;color:var(--grigio);margin:10px 0 4px}
 .visore{position:fixed;inset:0;background:#000;z-index:40;display:flex;align-items:center;justify-content:center}
 .visore img{max-width:100%;max-height:100%}
 .visore button{position:absolute;top:calc(14px + env(safe-area-inset-top));right:14px;font-size:26px;color:#fff;background:none;border:0}
+nav button span svg{display:block;width:24px;height:24px;margin:1px 0}
+.meta .mini svg{width:30px;height:30px}
+.meta .mini svg,.sezione svg{color:var(--rosso)}
+.ico-casco{display:inline-block;width:1.2em;height:1.2em;vertical-align:-0.25em;background:currentColor;-webkit-mask:url(casco.png) center/contain no-repeat;mask:url(casco.png) center/contain no-repeat}
+nav button span .ico-casco{width:26px;height:26px;display:block}
+.meta .mini .ico-casco{width:36px;height:36px;color:#1d1d1f}
+.sezione .ico-casco{color:#1d1d1f}
